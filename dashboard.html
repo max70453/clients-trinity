@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Дашборд — Тринити</title>
+  <link rel="stylesheet" href="css/main.css">
+</head>
+<body>
+<script src="js/storage.js"></script>
+<script src="js/seed.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/notifications.js"></script>
+<script src="js/layout.js"></script>
+<script>
+  seedData();
+  if (!Auth.requireAuth()) throw new Error('not auth');
+
+  renderLayout('dashboard', 'Дашборд');
+
+  (function() {
+  const session = Auth.getSession();
+  const currentUser = Auth.getCurrentUser();
+  const unread = Notifications.getUnreadCount(currentUser.id);
+
+  // ── Дашборд администратора ───────────────────────────────────────────────
+  if (session.role === 'admin') {
+    const clients     = Storage.getAll('trinity_clients');
+    const tickets     = Storage.getAll('trinity_tickets');
+    const activeClients = clients.filter(c => c.isActive).length;
+    const debtClients   = clients.filter(c => c.balance < 0).length;
+    const openTickets   = tickets.filter(t => t.status === 'open' || t.status === 'in_progress').length;
+
+    document.getElementById('pageContent').innerHTML = `
+      <div class="cards-grid cards-grid-4 mb-4">
+        <div class="card stat-widget">
+          <div class="stat-label">Клиентов всего</div>
+          <div class="stat-value">${clients.length}</div>
+          <div class="stat-sub">${activeClients} активных</div>
+        </div>
+        <div class="card stat-widget">
+          <div class="stat-label">С задолженностью</div>
+          <div class="stat-value ${debtClients > 0 ? 'danger' : ''}">${debtClients}</div>
+          <div class="stat-sub"><a href="admin.html">Перейти в админку →</a></div>
+        </div>
+        <div class="card stat-widget">
+          <div class="stat-label">Открытых заявок</div>
+          <div class="stat-value">${openTickets}</div>
+          <div class="stat-sub"><a href="admin.html">Все заявки →</a></div>
+        </div>
+        <div class="card stat-widget">
+          <div class="stat-label">Уведомления</div>
+          <div class="stat-value">${unread}</div>
+          <div class="stat-sub"><a href="notifications.html">Непрочитанных →</a></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">Клиенты</div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Название</th><th>Баланс</th><th>Статус</th></tr></thead>
+            <tbody>
+              ${clients.map(c => `<tr>
+                <td>${c.name}</td>
+                <td class="${c.balance < 0 ? 'text-danger' : ''}">${c.balance.toLocaleString('ru')} ₽</td>
+                <td><span class="badge ${c.isActive ? 'badge-success' : 'badge-gray'}">${c.isActive ? 'Активен' : 'Деактивирован'}</span></td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+    return; // дальше не выполняем клиентский дашборд
+  }
+
+  // ── Дашборд клиента ──────────────────────────────────────────────────────
+  const client     = Storage.findById('trinity_clients', session.clientId);
+  const connection = client ? Storage.filter('trinity_connections', c => c.clientId === client.id)[0] : null;
+  const tariff     = connection ? Storage.findById('trinity_tariffs', connection.tariffId) : null;
+  const openTickets = client
+    ? Storage.filter('trinity_tickets', t => t.clientId === client.id && t.status !== 'closed' && t.status !== 'resolved').length
+    : 0;
+
+  const statusBadge = s => {
+    const map = { active: ['badge-success','Активно'], suspended: ['badge-warning','Приостановлено'], disconnected: ['badge-danger','Отключено'] };
+    const [cls, label] = map[s] || ['badge-gray', s];
+    return `<span class="badge ${cls}">${label}</span>`;
+  };
+
+  const balanceClass   = client && client.balance < 0 ? 'danger' : '';
+  const balanceWarning = client && client.balance < 0
+    ? `<div class="alert alert-danger">⚠️ На вашем счёте задолженность. Пополните баланс для восстановления услуг.</div>` : '';
+
+  document.getElementById('pageContent').innerHTML = `
+    ${balanceWarning}
+    <div class="cards-grid cards-grid-4 mb-4">
+      <div class="card stat-widget">
+        <div class="stat-label">Баланс</div>
+        <div class="stat-value ${balanceClass}">${client ? client.balance.toLocaleString('ru') + ' ₽' : '—'}</div>
+        <div class="stat-sub"><a href="finances.html">История платежей →</a></div>
+      </div>
+      <div class="card stat-widget" style="cursor:pointer" onclick="window.location.href='tariffs.html'">
+        <div class="stat-label">Тариф</div>
+        <div class="stat-value" style="font-size:18px">${tariff ? tariff.name : '—'}</div>
+        <div class="stat-sub">${tariff ? tariff.speedMbps + ' Мбит/с · ' + tariff.pricePerMonth.toLocaleString('ru') + ' ₽/мес' : ''}</div>
+      </div>
+      <div class="card stat-widget">
+        <div class="stat-label">Подключение</div>
+        <div class="stat-value" style="font-size:18px">${connection ? statusBadge(connection.status) : '—'}</div>
+        <div class="stat-sub">${connection && connection.ipAddress ? 'IP: ' + connection.ipAddress : ''}</div>
+      </div>
+      <div class="card stat-widget">
+        <div class="stat-label">Уведомления</div>
+        <div class="stat-value">${unread}</div>
+        <div class="stat-sub"><a href="notifications.html">Непрочитанных →</a></div>
+      </div>
+    </div>
+    <div class="cards-grid cards-grid-2">
+      <div class="card">
+        <div class="card-title">Активные заявки</div>
+        ${openTickets > 0
+          ? `<p>Открытых заявок: <strong>${openTickets}</strong></p><a href="support.html" class="btn btn-secondary btn-sm mt-4">Перейти в поддержку</a>`
+          : `<p class="text-muted">Нет открытых заявок</p><a href="support.html" class="btn btn-primary btn-sm mt-4">Создать заявку</a>`}
+      </div>
+      <div class="card">
+        <div class="card-title">Быстрые действия</div>
+        <div class="flex gap-2" style="flex-wrap:wrap">
+          <a href="tariffs.html" class="btn btn-secondary btn-sm">📡 Сменить тариф</a>
+          <a href="support.html" class="btn btn-secondary btn-sm">🎫 Новая заявка</a>
+          <a href="finances.html" class="btn btn-secondary btn-sm">💳 Счета</a>
+          <a href="traffic.html" class="btn btn-secondary btn-sm">📊 Трафик</a>
+        </div>
+      </div>
+    </div>
+  `;
+  })(); // конец IIFE
+</script>
+</body>
+</html>

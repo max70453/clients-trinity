@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Уведомления — Тринити</title>
+  <link rel="stylesheet" href="css/main.css">
+</head>
+<body>
+<script src="js/storage.js"></script>
+<script src="js/seed.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/notifications.js"></script>
+<script src="js/layout.js"></script>
+<script>
+  seedData();
+  if (!Auth.requireAuth()) throw new Error('not auth');
+  renderLayout('notifications', 'Уведомления');
+
+  const user = Auth.getCurrentUser();
+
+  function render() {
+    const items = Notifications.getForUser(user.id);
+    const unread = items.filter(n => !n.isRead).length;
+
+    const list = items.map(n => `
+      <div class="flex gap-2 items-center" style="padding:14px;border-bottom:1px solid var(--gray-100);background:${n.isRead?'#fff':'var(--primary-light)'}">
+        <span style="font-size:22px">${Notifications.typeIcon(n.type)}</span>
+        <div style="flex:1">
+          <div style="font-weight:${n.isRead?'400':'600'};font-size:14px">${n.title}</div>
+          <div style="font-size:13px;color:var(--gray-500);margin-top:2px">${n.body}</div>
+          <div style="font-size:11px;color:var(--gray-400);margin-top:4px">${new Date(n.createdAt).toLocaleString('ru')}</div>
+        </div>
+        ${!n.isRead ? `<button class="btn btn-secondary btn-sm" onclick="markRead('${n.id}')">Прочитано</button>` : '<span class="text-muted" style="font-size:12px">✓</span>'}
+      </div>
+    `).join('');
+
+    document.getElementById('pageContent').innerHTML = `
+      <div class="page-header">
+        <h1>Уведомления <span class="badge badge-info" style="font-size:14px">${unread} непрочитанных</span></h1>
+        ${unread > 0 ? `<button class="btn btn-secondary" onclick="markAll()">Отметить все как прочитанные</button>` : ''}
+      </div>
+      <div class="card" style="padding:0;overflow:hidden">
+        ${list || '<div style="padding:32px;text-align:center" class="text-muted">Уведомлений нет</div>'}
+      </div>
+    `;
+  }
+
+  window.markRead = (id) => { Notifications.markRead(id); render(); updateNotificationBadge(); };
+  window.markAll  = ()   => { Notifications.markAllRead(user.id); render(); updateNotificationBadge(); };
+
+  render();
+</script>
+</body>
+</html>

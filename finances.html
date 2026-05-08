@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Финансы — Тринити</title>
+  <link rel="stylesheet" href="css/main.css">
+</head>
+<body>
+<script src="js/storage.js?v=3"></script>
+<script src="js/seed.js?v=3"></script>
+<script src="js/auth.js?v=3"></script>
+<script src="js/notifications.js?v=3"></script>
+<script src="js/layout.js?v=3"></script>
+<script>
+(function () {
+  seedData();
+  if (!Auth.requireAuth()) return;
+  renderLayout('finance', 'Финансы и платежи');
+
+  var pc      = document.getElementById('pageContent');
+  var session = Auth.getSession();
+
+  if (!session.clientId) {
+    pc.innerHTML = '<div class="alert alert-info">Раздел доступен только клиентам.</div>';
+    return;
+  }
+
+  var client = Storage.findById('trinity_clients', session.clientId);
+  if (!client) {
+    pc.innerHTML = '<div class="alert alert-danger">Данные не найдены. <a href="index.html">Войдите заново</a></div>';
+    return;
+  }
+
+  var invoices = Storage.filter('trinity_invoices', function (inv) {
+    return inv.clientId === client.id;
+  }).sort(function (a, b) {
+    return new Date(b.issuedAt) - new Date(a.issuedAt);
+  });
+
+  var conn   = Storage.filter('trinity_connections', function (c) { return c.clientId === client.id; })[0];
+  var tariff = conn ? Storage.findById('trinity_tariffs', conn.tariffId) : null;
+
+  var nd = new Date();
+  nd.setMonth(nd.getMonth() + 1);
+  nd.setDate(1);
+
+  var sMap = { paid: ['badge-success','Оплачен'], pending: ['badge-warning','Ожидает'], overdue: ['badge-danger','Просрочен'] };
+
+  // --- карточки сверху ---
+  var balCls  = client.balance < 0 ? 'danger' : '';
+  var overdue = invoices.filter(function (i) { return i.status === 'overdue'; }).length;
+
+  var topCards = document.createElement('div');
+  topCards.className = 'cards-grid cards-grid-3 mb-4';
+  topCards.innerHTML =
+    '<div class="card stat-widget"><div class="stat-label">Текущий баланс</div>' +
+    '<div class="stat-value ' + balCls + '">' + client.balance.toLocaleString('ru') + ' \u20bd</div></div>' +
+    '<div class="card stat-widget"><div class="stat-label">Следующее списание</div>' +
+    '<div class="stat-value" style="font-size:18px">' + nd.toLocaleDateString('ru', {day:'numeric',month:'long'}) + '</div>' +
+    '<div class="stat-sub">' + (tariff ? tariff.pricePerMonth.toLocaleString('ru') + ' \u20bd' : '') + '</div></div>' +
+    '<div class="card stat-widget"><div class="stat-label">Счетов всего</div>' +
+    '<div class="stat-value">' + invoices.length + '</div>' +
+    '<div class="stat-sub">' + overdue + ' просрочено</div></div>';
+  pc.appendChild(topCards);
+
+  // --- таблица счетов ---
+  var card = document.createElement('div');
+  card.className = 'card';
+
+  var title = document.createElement('div');
+  title.className = 'card-title';
+  title.textContent = 'История счетов';
+  card.appendChild(title);
+
+  var wrap  = document.createElement('div');
+  wrap.className = 'table-wrap';
+  var table = document.createElement('table');
+  table.innerHTML = '<thead><tr><th>Номер</th><th>Дата</th><th>Описание</th><th>Сумма</th><th>Статус</th><th></th></tr></thead>';
+
+  var tbody = document.createElement('tbody');
+  if (invoices.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" class="text-muted" style="text-align:center;padding:24px">Счетов нет</td></tr>';
+  } else {
+    invoices.forEach(function (inv) {
+      var s   = sMap[inv.status] || ['badge-gray', inv.status];
+      var tr  = document.createElement('tr');
+      var btn = document.createElement('button');
+      btn.className = 'btn btn-secondary btn-sm';
+      btn.textContent = 'Скачать';
+      btn.addEventListener('click', function () { printInv(inv, client); });
+
+      tr.innerHTML =
+        '<td>' + inv.number + '</td>' +
+        '<td>' + new Date(inv.issuedAt).toLocaleDateString('ru') + '</td>' +
+        '<td>' + inv.description + '</td>' +
+        '<td><strong>' + inv.amount.toLocaleString('ru') + ' \u20bd</strong></td>' +
+        '<td><span class="badge ' + s[0] + '">' + s[1] + '</span></td>' +
+        '<td></td>';
+      tr.lastElementChild.appendChild(btn);
+      tbody.appendChild(tr);
+    });
+  }
+
+  table.appendChild(tbody);
+  wrap.appendChild(table);
+  card.appendChild(wrap);
+  pc.appendChild(card);
+
+  function printInv(inv, cl) {
+    var w = window.open('', '_blank');
+    var d = w.document;
+    d.open();
+    d.write('<!DOCTYPE html><html><head><meta charset="UTF-8">');
+    d.write('<style>body{font-family:sans-serif;padding:40px;max-width:600px;margin:0 auto}');
+    d.write('h1{color:#2563eb}table{width:100%;border-collapse:collapse;margin-top:20px}');
+    d.write('<\/style><\/head><body>');
+    d.write('<h1>Trinity - Invoice<\/h1>');
+    d.write('<p><b>Number:<\/b> ' + inv.number + '<\/p>');
+    d.write('<p><b>Client:<\/b> ' + cl.name + ' (INN: ' + cl.inn + ')<\/p>');
+    d.write('<p><b>Date:<\/b> ' + new Date(inv.issuedAt).toLocaleDateString('ru') + '<\/p>');
+    d.write('<table><tr><th>Description<\/th><th>Amount<\/th><\/tr>');
+    d.write('<tr><td>' + inv.description + '<\/td><td>' + inv.amount.toLocaleString('ru') + ' rub.<\/td><\/tr><\/table>');
+    d.write('<p><b>Total: ' + inv.amount.toLocaleString('ru') + ' rub.<\/b><\/p>');
+    d.write('<\/body><\/html>');
+    d.close();
+  }
+}());
+</script>
+</body>
+</html>

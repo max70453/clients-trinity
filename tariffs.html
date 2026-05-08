@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Тарифы — Тринити</title>
+  <link rel="stylesheet" href="css/main.css">
+  <style>
+    .tariff-card { border: 2px solid var(--gray-200); border-radius: var(--radius); padding: 20px; transition: border-color .2s; }
+    .tariff-card.current { border-color: var(--primary); background: var(--primary-light); }
+    .tariff-card.available:hover { border-color: var(--primary); cursor: pointer; }
+    .tariff-speed { font-size: 32px; font-weight: 800; color: var(--primary); }
+    .tariff-price { font-size: 20px; font-weight: 700; color: var(--gray-900); margin-top: 8px; }
+    .tariff-feature { font-size: 13px; color: var(--gray-500); margin-top: 4px; }
+  </style>
+</head>
+<body>
+<script src="js/storage.js"></script>
+<script src="js/seed.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/notifications.js"></script>
+<script src="js/layout.js"></script>
+<script>
+  seedData();
+  if (!Auth.requireAuth()) throw new Error('not auth');
+  renderLayout('tariffs', 'Тарифы и подключение');
+
+  (function() {
+  const pc = document.getElementById('pageContent');
+  const session = Auth.getSession();
+
+  if (!session.clientId) {
+    pc.innerHTML = '<div class="alert alert-info">Этот раздел доступен только корпоративным клиентам.</div>';
+    return;
+  }
+
+  const client      = Storage.findById('trinity_clients', session.clientId);
+  const allTariffs  = Storage.filter('trinity_tariffs', t => t.isActive);
+  const allServices = Storage.getAll('trinity_services');
+
+  if (!client) {
+    pc.innerHTML = '<div class="alert alert-danger">Данные клиента не найдены. <a href="index.html" onclick="Auth.logout()">Войдите заново</a></div>';
+    return;
+  }
+
+  const connection    = Storage.filter('trinity_connections', c => c.clientId === client.id)[0];
+  const currentTariff = connection ? Storage.findById('trinity_tariffs', connection.tariffId) : null;
+  const clientServices = connection ? allServices.filter(s => connection.services.includes(s.id)) : [];
+
+  const statusMap = {
+    active:       ['badge-success', 'Активно'],
+    suspended:    ['badge-warning', 'Приостановлено'],
+    disconnected: ['badge-danger',  'Отключено']
+  };
+  const [sCls, sLabel] = connection ? (statusMap[connection.status] || ['badge-gray', connection.status]) : ['badge-gray','—'];
+
+  const tariffCards = allTariffs.map(t => {
+    const isCurrent = currentTariff && t.id === currentTariff.id;
+    return `
+      <div class="tariff-card ${isCurrent ? 'current' : 'available'}" ${!isCurrent ? `onclick="selectTariff('${t.id}','${t.name}')"` : ''}>
+        ${isCurrent ? '<span class="badge badge-success" style="margin-bottom:8px">Текущий тариф</span>' : ''}
+        <div style="font-size:16px;font-weight:700">${t.name}</div>
+        <div class="tariff-speed">${t.speedMbps} <span style="font-size:16px;font-weight:400">Мбит/с</span></div>
+        <div class="tariff-feature">${t.trafficLimitGB ? 'Лимит: ' + t.trafficLimitGB + ' ГБ/мес' : '🔁 Безлимитный трафик'}</div>
+        <div class="tariff-price">${t.pricePerMonth.toLocaleString('ru')} ₽/мес</div>
+        ${!isCurrent ? '<div class="btn btn-primary btn-sm mt-4">Выбрать</div>' : ''}
+      </div>`;
+  }).join('');
+
+  pc.innerHTML = `
+    <div class="card mb-4">
+      <div class="card-title">Статус подключения</div>
+      <div class="flex gap-2 items-center mb-4">
+        <span class="badge ${sCls}">${sLabel}</span>
+        ${connection && connection.ipAddress ? `<span class="text-muted">IP: ${connection.ipAddress}</span>` : ''}
+      </div>
+      ${connection && connection.status === 'suspended' ? `
+        <div class="alert alert-warning">⚠️ Причина приостановки: ${connection.suspendReason}</div>
+        <a href="support.html" class="btn btn-primary btn-sm">Подать заявку на восстановление</a>` : ''}
+    </div>
+
+    <div class="card mb-4">
+      <div class="card-title">Дополнительные услуги</div>
+      ${clientServices.length > 0
+        ? clientServices.map(s => `<div class="flex justify-between items-center" style="padding:8px 0;border-bottom:1px solid var(--gray-100)">
+            <span>${s.name}</span><span class="text-muted">${s.pricePerMonth} ₽/мес</span></div>`).join('')
+        : '<p class="text-muted">Нет подключённых дополнительных услуг</p>'}
+    </div>
+
+    <div class="card">
+      <div class="card-title">Доступные тарифы</div>
+      <div class="cards-grid cards-grid-3">${tariffCards}</div>
+    </div>
+
+    <div class="modal-overlay hidden" id="confirmModal">
+      <div class="modal">
+        <div class="modal-title">Смена тарифа</div>
+        <p id="confirmText"></p>
+        <div class="modal-actions">
+          <button class="btn btn-secondary" onclick="closeModal()">Отмена</button>
+          <button class="btn btn-primary" onclick="confirmChange()">Подтвердить</button>
+        </div>
+      </div>
+    </div>`;
+
+  let pendingTariffId = null;
+  window.selectTariff = (id, name) => {
+    pendingTariffId = id;
+    document.getElementById('confirmText').textContent = `Вы хотите сменить тариф на "${name}"?`;
+    document.getElementById('confirmModal').classList.remove('hidden');
+  };
+  window.closeModal = () => { document.getElementById('confirmModal').classList.add('hidden'); pendingTariffId = null; };
+  window.confirmChange = () => {
+    if (!pendingTariffId || !connection) return;
+    connection.tariffId = pendingTariffId;
+    Storage.save('trinity_connections', connection);
+    const user = Auth.getCurrentUser();
+    const newTariff = Storage.findById('trinity_tariffs', pendingTariffId);
+    Notifications.add(user.id, 'tariff_changed', 'Тариф изменён', `Ваш тариф изменён на "${newTariff.name}".`);
+    closeModal();
+    window.location.reload();
+  };
+  })();
+</script>
+</body>
+</html>

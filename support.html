@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Поддержка — Тринити</title>
+  <link rel="stylesheet" href="css/main.css">
+</head>
+<body>
+<script src="js/storage.js"></script>
+<script src="js/seed.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/notifications.js"></script>
+<script src="js/layout.js"></script>
+<script>
+  seedData();
+  if (!Auth.requireAuth()) throw new Error('not auth');
+  renderLayout('support', 'Техподдержка');
+
+  (function() {
+  const pc = document.getElementById('pageContent');
+  const session = Auth.getSession();
+  const user = Auth.getCurrentUser();
+
+  if (!session.clientId) {
+    pc.innerHTML = '<div class="alert alert-info">Этот раздел доступен только корпоративным клиентам.</div>';
+    return;
+  }
+
+  const client = Storage.findById('trinity_clients', session.clientId);
+  if (!client) {
+    pc.innerHTML = '<div class="alert alert-danger">Данные клиента не найдены. <a href="index.html" onclick="Auth.logout()">Войдите заново</a></div>';
+    return;
+  }
+
+  let filterStatus = 'all';
+
+  const typeMap = { technical: 'Техническая проблема', billing: 'Вопрос по счёту', service_change: 'Изменение услуг', other: 'Другое' };
+  const statusMap = {
+    open:        ['badge-info',    'Открыта'],
+    in_progress: ['badge-warning', 'В работе'],
+    resolved:    ['badge-success', 'Решена'],
+    closed:      ['badge-gray',    'Закрыта']
+  };
+  const priorityMap = { low: 'Низкий', normal: 'Обычный', high: 'Высокий' };
+
+  function genTicketNumber() {
+    const year = new Date().getFullYear();
+    const all  = Storage.getAll('trinity_tickets');
+    return `TKT-${year}-${String(all.length + 1).padStart(5, '0')}`;
+  }
+
+  function renderList() {
+    const tickets = Storage.filter('trinity_tickets', t => t.clientId === client.id)
+      .filter(t => filterStatus === 'all' || t.status === filterStatus)
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+    const rows = tickets.map(t => {
+      const [cls, label] = statusMap[t.status] || ['badge-gray', t.status];
+      return `<tr style="cursor:pointer" onclick="showDetail('${t.id}')">
+        <td>${t.ticketNumber}</td>
+        <td>${typeMap[t.type] || t.type}</td>
+        <td>${t.subject}</td>
+        <td><span class="badge ${cls}">${label}</span></td>
+        <td>${priorityMap[t.priority] || t.priority}</td>
+        <td>${new Date(t.createdAt).toLocaleDateString('ru')}</td>
+      </tr>`;
+    }).join('');
+
+    pc.innerHTML = `
+      <div class="page-header">
+        <h1>Заявки</h1>
+        <button class="btn btn-primary" onclick="showNew()">+ Новая заявка</button>
+      </div>
+      <div class="filter-bar">
+        <select onchange="setFilter(this.value)">
+          <option value="all">Все статусы</option>
+          <option value="open">Открыта</option>
+          <option value="in_progress">В работе</option>
+          <option value="resolved">Решена</option>
+          <option value="closed">Закрыта</option>
+        </select>
+      </div>
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Номер</th><th>Тип</th><th>Тема</th><th>Статус</th><th>Приоритет</th><th>Дата</th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="6" class="text-muted" style="text-align:center;padding:24px">Заявок нет</td></tr>'}</tbody>
+          </table>
+        </div>
+      </div>`;
+  }
+
+  function renderNew() {
+    pc.innerHTML = `
+      <div class="page-header">
+        <h1>Новая заявка</h1>
+        <button class="btn btn-secondary" onclick="showList()">← Назад</button>
+      </div>
+      <div class="card" style="max-width:600px">
+        <form id="ticketForm">
+          <div class="form-group">
+            <label class="form-label">Тип обращения *</label>
+            <select class="form-control" id="tType" required>
+              <option value="">Выберите тип</option>
+              <option value="technical">Техническая проблема</option>
+              <option value="billing">Вопрос по счёту</option>
+              <option value="service_change">Изменение услуг</option>
+              <option value="other">Другое</option>
+            </select>
+            <div class="form-error hidden" id="tTypeErr">Выберите тип</div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Тема *</label>
+            <input class="form-control" id="tSubject" placeholder="Кратко опишите проблему">
+            <div class="form-error hidden" id="tSubjectErr">Заполните тему</div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Описание *</label>
+            <textarea class="form-control" id="tDesc" rows="5" placeholder="Подробно опишите ситуацию..." style="resize:vertical"></textarea>
+            <div class="form-error hidden" id="tDescErr">Заполните описание</div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Приоритет</label>
+            <select class="form-control" id="tPriority">
+              <option value="low">Низкий</option>
+              <option value="normal" selected>Обычный</option>
+              <option value="high">Высокий</option>
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary">Отправить заявку</button>
+        </form>
+      </div>`;
+
+    document.getElementById('ticketForm').addEventListener('submit', e => {
+      e.preventDefault();
+      let valid = true;
+      const type    = document.getElementById('tType').value;
+      const subject = document.getElementById('tSubject').value.trim();
+      const desc    = document.getElementById('tDesc').value.trim();
+      const show = (id, v) => document.getElementById(id).classList.toggle('hidden', !v);
+      if (!type)    { show('tTypeErr', true);    valid = false; } else show('tTypeErr', false);
+      if (!subject) { show('tSubjectErr', true); valid = false; } else show('tSubjectErr', false);
+      if (!desc)    { show('tDescErr', true);    valid = false; } else show('tDescErr', false);
+      if (!valid) return;
+
+      const ticket = {
+        id: 'tkt_' + Date.now(),
+        ticketNumber: genTicketNumber(),
+        clientId: client.id,
+        createdByUserId: user.id,
+        type, subject, description: desc,
+        priority: document.getElementById('tPriority').value,
+        status: 'open',
+        messages: [{ id: 'm_' + Date.now(), ticketId: '', authorId: user.id, authorRole: 'client', content: desc, createdAt: new Date().toISOString() }],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+      ticket.messages[0].ticketId = ticket.id;
+      Storage.save('trinity_tickets', ticket);
+      Notifications.add(user.id, 'ticket_updated', 'Заявка создана', `Заявка ${ticket.ticketNumber} принята.`);
+      showList();
+    });
+  }
+
+  function renderDetail(id) {
+    const ticket = Storage.findById('trinity_tickets', id);
+    if (!ticket) return showList();
+    const [cls, label] = statusMap[ticket.status] || ['badge-gray', ticket.status];
+
+    const msgs = ticket.messages.map(m => {
+      const isClient = m.authorRole === 'client';
+      return `<div style="display:flex;flex-direction:column;align-items:${isClient ? 'flex-end' : 'flex-start'};margin-bottom:12px">
+        <div style="background:${isClient ? 'var(--primary)' : 'var(--gray-100)'};color:${isClient ? '#fff' : 'var(--gray-900)'};padding:10px 14px;border-radius:12px;max-width:80%;font-size:14px">${m.content}</div>
+        <div style="font-size:11px;color:var(--gray-400);margin-top:4px">${isClient ? 'Вы' : 'Поддержка'} · ${new Date(m.createdAt).toLocaleString('ru')}</div>
+      </div>`;
+    }).join('');
+
+    pc.innerHTML = `
+      <div class="page-header">
+        <h1>${ticket.ticketNumber}</h1>
+        <button class="btn btn-secondary" onclick="showList()">← Назад</button>
+      </div>
+      <div class="card mb-4">
+        <div class="flex gap-2 items-center mb-4" style="flex-wrap:wrap">
+          <span class="badge ${cls}">${label}</span>
+          <span class="badge badge-gray">${typeMap[ticket.type]}</span>
+          <span class="badge badge-gray">Приоритет: ${priorityMap[ticket.priority]}</span>
+          <span class="text-muted" style="font-size:12px">Создана: ${new Date(ticket.createdAt).toLocaleString('ru')}</span>
+        </div>
+        <div style="font-size:16px;font-weight:600">${ticket.subject}</div>
+      </div>
+      <div class="card">
+        <div class="card-title">Переписка</div>
+        <div style="min-height:200px;margin-bottom:16px">${msgs}</div>
+        ${ticket.status !== 'closed' && ticket.status !== 'resolved' ? `
+          <div class="flex gap-2">
+            <input class="form-control" id="replyInput" placeholder="Ваш ответ...">
+            <button class="btn btn-primary" onclick="sendReply('${ticket.id}')">Отправить</button>
+          </div>` : '<p class="text-muted">Заявка закрыта</p>'}
+      </div>`;
+  }
+
+  window.sendReply = (ticketId) => {
+    const input = document.getElementById('replyInput');
+    const content = input.value.trim();
+    if (!content) return;
+    const ticket = Storage.findById('trinity_tickets', ticketId);
+    ticket.messages.push({ id: 'm_' + Date.now(), ticketId, authorId: user.id, authorRole: 'client', content, createdAt: new Date().toISOString() });
+    ticket.updatedAt = new Date().toISOString();
+    Storage.save('trinity_tickets', ticket);
+    renderDetail(ticketId);
+  };
+
+  window.showList   = () => renderList();
+  window.showNew    = () => renderNew();
+  window.showDetail = (id) => renderDetail(id);
+  window.setFilter  = (val) => { filterStatus = val; renderList(); };
+
+  renderList();
+  })();
+</script>
+</body>
+</html>

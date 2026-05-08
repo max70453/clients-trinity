@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Трафик — Тринити</title>
+  <link rel="stylesheet" href="css/main.css">
+</head>
+<body>
+<script src="js/storage.js"></script>
+<script src="js/seed.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/notifications.js"></script>
+<script src="js/layout.js"></script>
+<script src="js/charts.js"></script>
+<script>
+  seedData();
+  if (!Auth.requireAuth()) throw new Error('not auth');
+  renderLayout('traffic', 'Статистика трафика');
+
+  (function() {
+  const pc = document.getElementById('pageContent');
+  const session = Auth.getSession();
+
+  if (!session.clientId) {
+    pc.innerHTML = '<div class="alert alert-info">Этот раздел доступен только корпоративным клиентам.</div>';
+    return;
+  }
+
+  const client = Storage.findById('trinity_clients', session.clientId);
+  if (!client) {
+    pc.innerHTML = '<div class="alert alert-danger">Данные клиента не найдены. <a href="index.html" onclick="Auth.logout()">Войдите заново</a></div>';
+    return;
+  }
+
+  const connection = Storage.filter('trinity_connections', c => c.clientId === client.id)[0];
+  const tariff     = connection ? Storage.findById('trinity_tariffs', connection.tariffId) : null;
+  let period = 30;
+
+  function getRecords(days) {
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - days);
+    return Storage.filter('trinity_traffic', r => r.clientId === client.id && new Date(r.date) >= cutoff)
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  function renderPage() {
+    const records  = getRecords(period);
+    const totalIn  = records.reduce((s, r) => s + r.incomingGB, 0);
+    const totalOut = records.reduce((s, r) => s + r.outgoingGB, 0);
+    const total    = totalIn + totalOut;
+    const limitGB  = tariff ? tariff.trafficLimitGB : null;
+    const usedPct  = limitGB ? Math.min(100, (total / limitGB) * 100) : 0;
+    const barClass = usedPct >= 90 ? 'danger' : usedPct >= 80 ? 'warning' : '';
+
+    pc.innerHTML = `
+      ${limitGB && usedPct >= 80 ? `<div class="alert alert-warning">⚠️ Использовано ${usedPct.toFixed(0)}% лимита трафика (${total.toFixed(1)} из ${limitGB} ГБ)</div>` : ''}
+      <div class="filter-bar mb-4">
+        <label style="font-size:13px;font-weight:500;align-self:center">Период:</label>
+        <select onchange="changePeriod(this.value)">
+          <option value="30"  ${period===30?'selected':''}>30 дней</option>
+          <option value="90"  ${period===90?'selected':''}>3 месяца</option>
+          <option value="365" ${period===365?'selected':''}>Год</option>
+        </select>
+      </div>
+      <div class="cards-grid cards-grid-3 mb-4">
+        <div class="card stat-widget">
+          <div class="stat-label">Входящий трафик</div>
+          <div class="stat-value" style="font-size:22px">${totalIn.toFixed(1)} ГБ</div>
+        </div>
+        <div class="card stat-widget">
+          <div class="stat-label">Исходящий трафик</div>
+          <div class="stat-value" style="font-size:22px">${totalOut.toFixed(1)} ГБ</div>
+        </div>
+        <div class="card stat-widget">
+          <div class="stat-label">Всего</div>
+          <div class="stat-value" style="font-size:22px">${total.toFixed(1)} ГБ</div>
+          <div class="stat-sub">${limitGB ? 'из ' + limitGB + ' ГБ' : 'Безлимитный тариф'}</div>
+        </div>
+      </div>
+      ${limitGB ? `
+        <div class="card mb-4">
+          <div class="card-title">Использование лимита</div>
+          <div class="flex justify-between" style="font-size:13px;margin-bottom:6px">
+            <span>${total.toFixed(1)} ГБ использовано</span>
+            <span>${(limitGB - total).toFixed(1)} ГБ осталось</span>
+          </div>
+          <div class="progress-wrap"><div class="progress-bar ${barClass}" style="width:${usedPct.toFixed(1)}%"></div></div>
+          <div class="text-muted mt-4" style="font-size:12px">${usedPct.toFixed(1)}% от ${limitGB} ГБ</div>
+        </div>` : ''}
+      <div class="card">
+        <div class="card-title">Потребление трафика по дням (входящий, ГБ)</div>
+        ${records.length === 0
+          ? '<p class="text-muted">Нет данных за выбранный период</p>'
+          : '<canvas id="trafficChart" width="800" height="260" style="width:100%;height:260px"></canvas>'}
+      </div>`;
+
+    if (records.length > 0) {
+      Charts.renderBarChart(
+        'trafficChart',
+        records.map(r => r.date.slice(5)),
+        records.map(r => r.incomingGB),
+        { color: '#2563eb' }
+      );
+    }
+  }
+
+  window.changePeriod = (val) => { period = +val; renderPage(); };
+  renderPage();
+  })();
+</script>
+</body>
+</html>
