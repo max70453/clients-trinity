@@ -15,25 +15,28 @@
 <script>
   seedData();
   if (!Auth.requireAuth()) throw new Error('not auth');
-  renderLayout('support', 'Техподдержка');
+  const session = Auth.getSession();
+  const isAdmin = session.role === 'admin';
+  renderLayout(isAdmin ? 'admin' : 'support', isAdmin ? 'Поддержка' : 'Техподдержка');
 
   (function() {
   const pc = document.getElementById('pageContent');
-  const session = Auth.getSession();
   const user = Auth.getCurrentUser();
 
-  if (!session.clientId) {
-    pc.innerHTML = '<div class="alert alert-info">Этот раздел доступен только корпоративным клиентам.</div>';
-    return;
-  }
-
-  const client = Storage.findById('trinity_clients', session.clientId);
-  if (!client) {
-    pc.innerHTML = '<div class="alert alert-danger">Данные клиента не найдены. <a href="index.html" onclick="Auth.logout()">Войдите заново</a></div>';
-    return;
-  }
-
+  let activeTab = isAdmin ? 'all_tickets' : 'my_tickets';
   let filterStatus = 'all';
+
+  if (!isAdmin) {
+    if (!session.clientId) {
+      pc.innerHTML = '<div class="alert alert-info">Этот раздел доступен только корпоративным клиентам.</div>';
+      return;
+    }
+    const client = Storage.findById('trinity_clients', session.clientId);
+    if (!client) {
+      pc.innerHTML = '<div class="alert alert-danger">Данные клиента не найдены. <a href="index.html" onclick="Auth.logout()">Войдите заново</a></div>';
+      return;
+    }
+  }
 
   const typeMap = { technical: 'Техническая проблема', billing: 'Вопрос по счёту', service_change: 'Изменение услуг', other: 'Другое' };
   const statusMap = {
@@ -43,6 +46,7 @@
     closed:      ['badge-gray',    'Закрыта']
   };
   const priorityMap = { low: 'Низкий', normal: 'Обычный', high: 'Высокий' };
+  const client = session.clientId ? Storage.findById('trinity_clients', session.clientId) : null;
 
   function genTicketNumber() {
     const year = new Date().getFullYear();
@@ -51,26 +55,55 @@
   }
 
   function renderList() {
-    const tickets = Storage.filter('trinity_tickets', t => t.clientId === client.id)
-      .filter(t => filterStatus === 'all' || t.status === filterStatus)
-      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const tabsHtml = isAdmin ? `
+      <div class="flex gap-2 mb-4">
+        <button class="btn ${activeTab==='all_tickets'?'btn-primary':'btn-secondary'}" onclick="switchTab('all_tickets')">Все заявки</button>
+        <button class="btn ${activeTab==='clients'?'btn-primary':'btn-secondary'}" onclick="switchTab('clients')">Клиенты</button>
+      </div>` : '';
+
+    if (activeTab === 'clients' && isAdmin) {
+      renderClients();
+      return;
+    }
+
+    const tickets = isAdmin 
+      ? Storage.getAll('trinity_tickets').filter(t => filterStatus === 'all' || t.status === filterStatus)
+      : Storage.filter('trinity_tickets', t => t.clientId === client.id).filter(t => filterStatus === 'all' || t.status === filterStatus);
+    tickets.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+    const clientsMap = {};
+    Storage.getAll('trinity_clients').forEach(c => clientsMap[c.id] = c.name);
 
     const rows = tickets.map(t => {
       const [cls, label] = statusMap[t.status] || ['badge-gray', t.status];
       return `<tr style="cursor:pointer" onclick="showDetail('${t.id}')">
         <td>${t.ticketNumber}</td>
+        ${isAdmin ? `<td>${clientsMap[t.clientId] || '—'}</td>` : ''}
         <td>${typeMap[t.type] || t.type}</td>
         <td>${t.subject}</td>
         <td><span class="badge ${cls}">${label}</span></td>
-        <td>${priorityMap[t.priority] || t.priority}</td>
+        ${isAdmin ? '' : `<td>${priorityMap[t.priority] || t.priority}</td>`}
         <td>${new Date(t.createdAt).toLocaleDateString('ru')}</td>
+        ${isAdmin ? `<td>
+          <select class="form-control" style="padding:4px 8px;font-size:12px" onchange="changeTicketStatus('${t.id}',this.value)">
+            <option value="open" ${t.status==='open'?'selected':''}>Открыта</option>
+            <option value="in_progress" ${t.status==='in_progress'?'selected':''}>В работе</option>
+            <option value="resolved" ${t.status==='resolved'?'selected':''}>Решена</option>
+            <option value="closed" ${t.status==='closed'?'selected':''}>Закрыта</option>
+          </select>
+        </td>` : ''}
       </tr>`;
     }).join('');
 
-    pc.innerHTML = `
+    const thCols = isAdmin 
+      ? '<th>Номер</th><th>Клиент</th><th>Тип</th><th>Тема</th><th>Статус</th><th>Дата</th><th>Изменить статус</th>'
+      : '<th>Номер</th><th>Тип</th><th>Тема</th><th>Статус</th><th>Приоритет</th><th>Дата</th>';
+    const tdCols = isAdmin ? 7 : 6;
+
+    pc.innerHTML = tabsHtml + `
       <div class="page-header">
-        <h1>Заявки</h1>
-        <button class="btn btn-primary" onclick="showNew()">+ Новая заявка</button>
+        <h1>${isAdmin ? 'Все заявки' : 'Заявки'}</h1>
+        ${!isAdmin ? '<button class="btn btn-primary" onclick="showNew()">+ Новая заявка</button>' : ''}
       </div>
       <div class="filter-bar">
         <select onchange="setFilter(this.value)">
@@ -84,12 +117,136 @@
       <div class="card">
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Номер</th><th>Тип</th><th>Тема</th><th>Статус</th><th>Приоритет</th><th>Дата</th></tr></thead>
-            <tbody>${rows || '<tr><td colspan="6" class="text-muted" style="text-align:center;padding:24px">Заявок нет</td></tr>'}</tbody>
+            <thead><tr>${thCols}</tr></thead>
+            <tbody>${rows || `<tr><td colspan="${tdCols}" class="text-muted" style="text-align:center;padding:24px">Заявок нет</td></tr>`}</tbody>
           </table>
         </div>
       </div>`;
   }
+
+  function renderClients() {
+    const clients = Storage.getAll('trinity_clients');
+    const tariffs = Storage.getAll('trinity_tariffs');
+
+    const rows = clients.map(c => {
+      const conn = Storage.filter('trinity_connections', cn => cn.clientId === c.id)[0];
+      const tariff = conn ? Storage.findById('trinity_tariffs', conn.tariffId) : null;
+      return `<tr>
+        <td>${c.name}</td>
+        <td>${c.inn}</td>
+        <td>${tariff ? tariff.name : '—'}</td>
+        <td class="${c.balance < 0 ? 'text-danger' : ''}">${c.balance.toLocaleString('ru')} ₽</td>
+        <td><span class="badge ${c.isActive ? 'badge-success' : 'badge-gray'}">${c.isActive ? 'Активен' : 'Деактивирован'}</span></td>
+        <td>
+          <button class="btn btn-secondary btn-sm" onclick="editClient('${c.id}')">Изменить</button>
+          ${c.isActive
+            ? `<button class="btn btn-danger btn-sm" onclick="deactivateClient('${c.id}')">Деактивировать</button>`
+            : `<button class="btn btn-success btn-sm" onclick="activateClient('${c.id}')">Активировать</button>`}
+        </td>
+      </tr>`;
+    }).join('');
+
+    const tariffOptions = tariffs.map(t => `<option value="${t.id}">${t.name}</option>`).join('');
+
+    pc.innerHTML = `
+      <div class="page-header">
+        <h1 style="font-size:16px">Клиенты</h1>
+        <button class="btn btn-primary btn-sm" onclick="showNewClientForm()">+ Добавить клиента</button>
+      </div>
+      <div class="card mb-4" id="newClientForm" style="display:none;max-width:500px">
+        <div class="card-title">Новый клиент</div>
+        <div class="form-group"><label class="form-label">Название организации</label><input class="form-control" id="nc_name"></div>
+        <div class="form-group"><label class="form-label">ИНН</label><input class="form-control" id="nc_inn"></div>
+        <div class="form-group"><label class="form-label">Email пользователя</label><input class="form-control" id="nc_email" type="email"></div>
+        <div class="form-group"><label class="form-label">Тариф</label><select class="form-control" id="nc_tariff">${tariffOptions}</select></div>
+        <div class="flex gap-2">
+          <button class="btn btn-primary" onclick="createClient()">Создать</button>
+          <button class="btn btn-secondary" onclick="document.getElementById('newClientForm').style.display='none'">Отмена</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Название</th><th>ИНН</th><th>Тариф</th><th>Баланс</th><th>Статус</th><th>Действия</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="modal-overlay hidden" id="editModal">
+        <div class="modal">
+          <div class="modal-title">Изменить клиента</div>
+          <div class="form-group"><label class="form-label">Тариф</label><select class="form-control" id="em_tariff">${tariffOptions}</select></div>
+          <div class="form-group"><label class="form-label">Баланс (₽)</label><input class="form-control" type="number" id="em_balance"></div>
+          <div class="form-group"><label class="form-label">Уведомление для клиента</label><input class="form-control" id="em_notif" placeholder="Оставьте пустым, если не нужно"></div>
+          <div class="modal-actions">
+            <button class="btn btn-secondary" onclick="closeEditModal()">Отмена</button>
+            <button class="btn btn-primary" onclick="saveEdit()">Сохранить</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  let editingClientId = null;
+
+  window.switchTab = (t) => { activeTab = t; renderList(); };
+  window.showNewClientForm = () => { document.getElementById('newClientForm').style.display = 'block'; };
+
+  window.createClient = async () => {
+    const name = document.getElementById('nc_name').value.trim();
+    const inn  = document.getElementById('nc_inn').value.trim();
+    const email = document.getElementById('nc_email').value.trim();
+    const tariffId = document.getElementById('nc_tariff').value;
+    if (!name || !inn || !email) { alert('Заполните все поля'); return; }
+
+    const clientId = 'c_' + Date.now();
+    Storage.save('trinity_clients', { id: clientId, name, inn, balance: 0, isActive: true, createdAt: new Date().toISOString() });
+    const hash = await Auth.hashPassword('password123');
+    Storage.save('trinity_users', { id: 'u_' + Date.now(), email, passwordHash: hash, firstName: 'Пользователь', lastName: name, role: 'client_admin', clientId, isActive: true, failedLoginAttempts: 0, lockedUntil: null, createdAt: new Date().toISOString() });
+    Storage.save('trinity_connections', { id: 'cn_' + Date.now(), clientId, tariffId, status: 'active', suspendReason: null, ipAddress: null, connectedAt: new Date().toISOString(), services: [] });
+    renderList();
+  };
+
+  window.editClient = (id) => {
+    editingClientId = id;
+    const c = Storage.findById('trinity_clients', id);
+    const conn = Storage.filter('trinity_connections', cn => cn.clientId === id)[0];
+    document.getElementById('em_tariff').value = conn ? conn.tariffId : '';
+    document.getElementById('em_balance').value = c.balance;
+    document.getElementById('em_notif').value = '';
+    document.getElementById('editModal').classList.remove('hidden');
+  };
+  window.closeEditModal = () => { document.getElementById('editModal').classList.add('hidden'); editingClientId = null; };
+  window.saveEdit = () => {
+    const c = Storage.findById('trinity_clients', editingClientId);
+    c.balance = parseFloat(document.getElementById('em_balance').value) || c.balance;
+    Storage.save('trinity_clients', c);
+    const conn = Storage.filter('trinity_connections', cn => cn.clientId === editingClientId)[0];
+    if (conn) { conn.tariffId = document.getElementById('em_tariff').value; Storage.save('trinity_connections', conn); }
+    const notifText = document.getElementById('em_notif').value.trim();
+    if (notifText) {
+      const users = Storage.filter('trinity_users', u => u.clientId === editingClientId);
+      users.forEach(u => Notifications.add(u.id, 'service_changed', 'Сообщение от провайдера', notifText));
+    }
+    closeEditModal(); renderList();
+  };
+  window.deactivateClient = (id) => {
+    if (!confirm('Деактивировать клиента?')) return;
+    const c = Storage.findById('trinity_clients', id);
+    c.isActive = false; Storage.save('trinity_clients', c);
+    renderList();
+  };
+  window.activateClient = (id) => {
+    const c = Storage.findById('trinity_clients', id);
+    c.isActive = true; Storage.save('trinity_clients', c);
+    renderList();
+  };
+  window.changeTicketStatus = (id, status) => {
+    const t = Storage.findById('trinity_tickets', id);
+    t.status = status; t.updatedAt = new Date().toISOString();
+    Storage.save('trinity_tickets', t);
+  };
 
   function renderNew() {
     pc.innerHTML = `
@@ -170,11 +327,18 @@
 
     const msgs = ticket.messages.map(m => {
       const isClient = m.authorRole === 'client';
+      const authorName = isClient ? 'Клиент' : (m.authorRole === 'admin' ? 'Поддержка' : 'Клиент');
       return `<div style="display:flex;flex-direction:column;align-items:${isClient ? 'flex-end' : 'flex-start'};margin-bottom:12px">
         <div style="background:${isClient ? 'var(--primary)' : 'var(--gray-100)'};color:${isClient ? '#fff' : 'var(--gray-900)'};padding:10px 14px;border-radius:12px;max-width:80%;font-size:14px">${m.content}</div>
-        <div style="font-size:11px;color:var(--gray-400);margin-top:4px">${isClient ? 'Вы' : 'Поддержка'} · ${new Date(m.createdAt).toLocaleString('ru')}</div>
+        <div style="font-size:11px;color:var(--gray-400);margin-top:4px">${authorName} · ${new Date(m.createdAt).toLocaleString('ru')}</div>
       </div>`;
     }).join('');
+
+    const replyBox = ticket.status !== 'closed' && ticket.status !== 'resolved' ? `
+      <div class="flex gap-2">
+        <input class="form-control" id="replyInput" placeholder="${isAdmin ? 'Ответ клиенту...' : 'Ваш ответ...'}">
+        <button class="btn btn-primary" onclick="sendReply('${ticket.id}')">Отправить</button>
+      </div>` : '<p class="text-muted">Заявка закрыта</p>';
 
     pc.innerHTML = `
       <div class="page-header">
@@ -185,7 +349,7 @@
         <div class="flex gap-2 items-center mb-4" style="flex-wrap:wrap">
           <span class="badge ${cls}">${label}</span>
           <span class="badge badge-gray">${typeMap[ticket.type]}</span>
-          <span class="badge badge-gray">Приоритет: ${priorityMap[ticket.priority]}</span>
+          ${!isAdmin ? `<span class="badge badge-gray">Приоритет: ${priorityMap[ticket.priority]}</span>` : ''}
           <span class="text-muted" style="font-size:12px">Создана: ${new Date(ticket.createdAt).toLocaleString('ru')}</span>
         </div>
         <div style="font-size:16px;font-weight:600">${ticket.subject}</div>
@@ -193,11 +357,7 @@
       <div class="card">
         <div class="card-title">Переписка</div>
         <div style="min-height:200px;margin-bottom:16px">${msgs}</div>
-        ${ticket.status !== 'closed' && ticket.status !== 'resolved' ? `
-          <div class="flex gap-2">
-            <input class="form-control" id="replyInput" placeholder="Ваш ответ...">
-            <button class="btn btn-primary" onclick="sendReply('${ticket.id}')">Отправить</button>
-          </div>` : '<p class="text-muted">Заявка закрыта</p>'}
+        ${replyBox}
       </div>`;
   }
 
@@ -206,7 +366,7 @@
     const content = input.value.trim();
     if (!content) return;
     const ticket = Storage.findById('trinity_tickets', ticketId);
-    ticket.messages.push({ id: 'm_' + Date.now(), ticketId, authorId: user.id, authorRole: 'client', content, createdAt: new Date().toISOString() });
+    ticket.messages.push({ id: 'm_' + Date.now(), ticketId, authorId: user.id, authorRole: isAdmin ? 'admin' : 'client', content, createdAt: new Date().toISOString() });
     ticket.updatedAt = new Date().toISOString();
     Storage.save('trinity_tickets', ticket);
     renderDetail(ticketId);
@@ -218,6 +378,12 @@
   window.setFilter  = (val) => { filterStatus = val; renderList(); };
 
   renderList();
+
+  if (isAdmin) {
+    document.querySelector('.topbar-right').insertAdjacentHTML('afterbegin',
+      `<button class="btn btn-secondary btn-sm" onclick="if(confirm('Сбросить все данные к начальным?')) resetSeed()" title="Сбросить тестовые данные">🔄 Сбросить данные</button>`
+    );
+  }
   })();
 </script>
 </body>

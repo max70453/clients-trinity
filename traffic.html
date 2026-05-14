@@ -16,11 +16,18 @@
 <script>
   seedData();
   if (!Auth.requireAuth()) throw new Error('not auth');
-  renderLayout('traffic', 'Статистика трафика');
+  const session = Auth.getSession();
+  const isAdmin = session.role === 'admin';
+  renderLayout('traffic', isAdmin ? 'Трафик' : 'Статистика трафика');
 
   (function() {
   const pc = document.getElementById('pageContent');
-  const session = Auth.getSession();
+  let period = 30;
+
+  if (isAdmin) {
+    renderAdminTraffic();
+    return;
+  }
 
   if (!session.clientId) {
     pc.innerHTML = '<div class="alert alert-info">Этот раздел доступен только корпоративным клиентам.</div>';
@@ -35,7 +42,6 @@
 
   const connection = Storage.filter('trinity_connections', c => c.clientId === client.id)[0];
   const tariff     = connection ? Storage.findById('trinity_tariffs', connection.tariffId) : null;
-  let period = 30;
 
   function getRecords(days) {
     const cutoff = new Date();
@@ -107,6 +113,72 @@
 
   window.changePeriod = (val) => { period = +val; renderPage(); };
   renderPage();
+
+  function renderAdminTraffic() {
+    const clients = Storage.getAll('trinity_clients');
+    const tariffs = Storage.getAll('trinity_tariffs');
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - period);
+
+    const rows = clients.map(client => {
+      const conn = Storage.filter('trinity_connections', c => c.clientId === client.id)[0];
+      const tariff = conn ? Storage.findById('trinity_tariffs', conn.tariffId) : null;
+      const records = Storage.filter('trinity_traffic', r => r.clientId === client.id && new Date(r.date) >= cutoff);
+      const totalIn = records.reduce((s, r) => s + r.incomingGB, 0);
+      const totalOut = records.reduce((s, r) => s + r.outgoingGB, 0);
+      const total = totalIn + totalOut;
+      const limitGB = tariff ? tariff.trafficLimitGB : null;
+      const usedPct = limitGB ? (total / limitGB * 100).toFixed(1) : '—';
+
+      return `<tr>
+        <td>${client.name}</td>
+        <td>${tariff ? tariff.name : '—'}</td>
+        <td>${totalIn.toFixed(1)} ГБ</td>
+        <td>${totalOut.toFixed(1)} ГБ</td>
+        <td>${total.toFixed(1)} ГБ</td>
+        <td>${limitGB ? `<div class="progress-wrap" style="width:100px"><div class="progress-bar ${usedPct >= 90 ? 'danger' : usedPct >= 80 ? 'warning' : ''}" style="width:${Math.min(100, usedPct)}%"></div></div><span style="font-size:11px">${usedPct}%</span>` : 'Безлимит'}</td>
+      </tr>`;
+    }).join('');
+
+    const totalAllIn = Storage.filter('trinity_traffic', r => new Date(r.date) >= cutoff).reduce((s, r) => s + r.incomingGB, 0);
+    const totalAllOut = Storage.filter('trinity_traffic', r => new Date(r.date) >= cutoff).reduce((s, r) => s + r.outgoingGB, 0);
+
+    pc.innerHTML = `
+      <div class="filter-bar mb-4">
+        <label style="font-size:13px;font-weight:500;align-self:center">Период:</label>
+        <select onchange="changeAdminPeriod(this.value)">
+          <option value="30" ${period===30?'selected':''}>30 дней</option>
+          <option value="90" ${period===90?'selected':''}>3 месяца</option>
+          <option value="365" ${period===365?'selected':''}>Год</option>
+        </select>
+      </div>
+      <div class="cards-grid cards-grid-3 mb-4">
+        <div class="card stat-widget">
+          <div class="stat-label">Входящий трафик (все клиенты)</div>
+          <div class="stat-value" style="font-size:22px">${totalAllIn.toFixed(1)} ГБ</div>
+        </div>
+        <div class="card stat-widget">
+          <div class="stat-label">Исходящий трафик (все клиенты)</div>
+          <div class="stat-value" style="font-size:22px">${totalAllOut.toFixed(1)} ГБ</div>
+        </div>
+        <div class="card stat-widget">
+          <div class="stat-label">Всего трафика</div>
+          <div class="stat-value" style="font-size:22px">${(totalAllIn + totalAllOut).toFixed(1)} ГБ</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">Трафик по клиентам</div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Клиент</th><th>Тариф</th><th>Входящий</th><th>Исходящий</th><th>Всего</th><th>Использовано</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  window.changeAdminPeriod = (val) => { period = +val; renderAdminTraffic(); };
   })();
 </script>
 </body>

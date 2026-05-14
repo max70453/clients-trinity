@@ -14,9 +14,6 @@ function renderLayout(activePage, pageTitle) {
     { id: 'support',        icon: '🎫', label: 'Поддержка',      href: 'support.html' },
     { id: 'notifications',  icon: '🔔', label: 'Уведомления',    href: 'notifications.html' },
   ];
-  if (session.role === 'admin') {
-    navItems.push({ id: 'admin', icon: '⚙️', label: 'Администрирование', href: 'admin.html' });
-  }
 
   const unread = Notifications.getUnreadCount(user.id);
 

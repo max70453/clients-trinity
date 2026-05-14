@@ -15,11 +15,18 @@
 <script>
   seedData();
   if (!Auth.requireAuth()) throw new Error('not auth');
+  const session = Auth.getSession();
+  const isAdmin = session.role === 'admin';
   renderLayout('notifications', 'Уведомления');
 
   const user = Auth.getCurrentUser();
 
   function render() {
+    if (isAdmin) {
+      renderAdmin();
+      return;
+    }
+
     const items = Notifications.getForUser(user.id);
     const unread = items.filter(n => !n.isRead).length;
 
@@ -48,6 +55,106 @@
 
   window.markRead = (id) => { Notifications.markRead(id); render(); updateNotificationBadge(); };
   window.markAll  = ()   => { Notifications.markAllRead(user.id); render(); updateNotificationBadge(); };
+
+  function renderAdmin() {
+    const allNotifications = Storage.getAll('trinity_notifications');
+    const clients = Storage.getAll('trinity_clients');
+    const users = Storage.getAll('trinity_users');
+
+    const clientsMap = {};
+    clients.forEach(c => clientsMap[c.id] = c.name);
+
+    const usersMap = {};
+    users.forEach(u => usersMap[u.id] = u.firstName + ' ' + u.lastName);
+
+    const list = allNotifications.map(n => `
+      <div class="flex gap-2 items-center" style="padding:14px;border-bottom:1px solid var(--gray-100)">
+        <span style="font-size:22px">${Notifications.typeIcon(n.type)}</span>
+        <div style="flex:1">
+          <div style="font-weight:600;font-size:14px">${n.title}</div>
+          <div style="font-size:13px;color:var(--gray-500);margin-top:2px">${n.body}</div>
+          <div style="font-size:11px;color:var(--gray-400);margin-top:4px">
+            ${n.userId ? 'Получатель: ' + (usersMap[n.userId] || n.userId) : 'Массовая рассылка'}
+            · ${new Date(n.createdAt).toLocaleString('ru')}
+          </div>
+        </div>
+        <span class="badge ${n.isRead ? 'badge-success' : 'badge-info'}">${n.isRead ? 'Прочитано' : 'Не прочитано'}</span>
+      </div>
+    `).join('');
+
+    const clientOptions = clients.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+
+    document.getElementById('pageContent').innerHTML = `
+      <div class="page-header">
+        <h1>Все уведомления</h1>
+        <button class="btn btn-primary" onclick="showNewNotification()">+ Новое уведомление</button>
+      </div>
+
+      <div class="card mb-4" id="newNotifForm" style="display:none;max-width:500px">
+        <div class="card-title">Новое уведомление</div>
+        <div class="form-group">
+          <label class="form-label">Тип</label>
+          <select class="form-control" id="nn_type">
+            <option value="info">Информация</option>
+            <option value="warning">Предупреждение</option>
+            <option value="service_changed">Изменение услуг</option>
+            <option value="tariff_changed">Смена тарифа</option>
+            <option value="ticket_updated">Обновление заявки</option>
+          </select>
+        </div>
+        <div class="form-group"><label class="form-label">Заголовок</label><input class="form-control" id="nn_title"></div>
+        <div class="form-group"><label class="form-label">Сообщение</label><textarea class="form-control" id="nn_body" rows="3"></textarea></div>
+        <div class="form-group">
+          <label class="form-label">Получатель</label>
+          <select class="form-control" id="nn_recipient">
+            <option value="all">Все клиенты</option>
+            <option value="">Выбрать конкретного клиента</option>
+          </select>
+        </div>
+        <div class="form-group" id="clientSelectGroup" style="display:none">
+          <label class="form-label">Клиент</label>
+          <select class="form-control" id="nn_client">${clientOptions}</select>
+        </div>
+        <div class="flex gap-2">
+          <button class="btn btn-primary" onclick="sendNotification()">Отправить</button>
+          <button class="btn btn-secondary" onclick="document.getElementById('newNotifForm').style.display='none'">Отмена</button>
+        </div>
+      </div>
+
+      <div class="card" style="padding:0;overflow:hidden">
+        ${list || '<div style="padding:32px;text-align:center" class="text-muted">Уведомлений нет</div>'}
+      </div>
+    `;
+
+    document.getElementById('nn_recipient').addEventListener('change', function() {
+      document.getElementById('clientSelectGroup').style.display = this.value === '' ? 'block' : 'none';
+    });
+  }
+
+  window.showNewNotification = () => { document.getElementById('newNotifForm').style.display = 'block'; };
+
+  window.sendNotification = () => {
+    const type = document.getElementById('nn_type').value;
+    const title = document.getElementById('nn_title').value.trim();
+    const body = document.getElementById('nn_body').value.trim();
+    const recipient = document.getElementById('nn_recipient').value;
+    const clientId = document.getElementById('nn_client').value;
+
+    if (!title || !body) { alert('Заполните заголовок и сообщение'); return; }
+
+    if (recipient === 'all') {
+      const users = Storage.getAll('trinity_users').filter(u => u.clientId);
+      users.forEach(u => Notifications.add(u.id, type, title, body));
+    } else if (clientId) {
+      const users = Storage.filter('trinity_users', u => u.clientId === clientId);
+      users.forEach(u => Notifications.add(u.id, type, title, body));
+    } else {
+      Notifications.add(user.id, type, title, body);
+    }
+
+    document.getElementById('newNotifForm').style.display = 'none';
+    render();
+  };
 
   render();
 </script>
