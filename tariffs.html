@@ -27,6 +27,53 @@
   const isAdmin = session.role === 'admin';
   renderLayout('tariffs', isAdmin ? 'Тарифы' : 'Тарифы и подключение');
 
+  let editingTariffId = null;
+
+  window.showNewTariffForm = () => { document.getElementById('newTariffForm').style.display = 'block'; };
+
+  window.createTariff = () => {
+    const name = document.getElementById('nt_name').value.trim();
+    const speed = parseInt(document.getElementById('nt_speed').value);
+    const traffic = document.getElementById('nt_traffic').value ? parseInt(document.getElementById('nt_traffic').value) : null;
+    const price = parseFloat(document.getElementById('nt_price').value);
+    if (!name || !speed || !price) { alert('Заполните обязательные поля'); return; }
+    const tariff = { id: 't_' + Date.now(), name, speedMbps: speed, trafficLimitGB: traffic, pricePerMonth: price, isActive: true };
+    Storage.save('trinity_tariffs', tariff);
+    renderAdminTariffs();
+  };
+
+  window.editTariff = (id) => {
+    editingTariffId = id;
+    const t = Storage.findById('trinity_tariffs', id);
+    document.getElementById('et_name').value = t.name;
+    document.getElementById('et_speed').value = t.speedMbps;
+    document.getElementById('et_traffic').value = t.trafficLimitGB || '';
+    document.getElementById('et_price').value = t.pricePerMonth;
+    document.getElementById('et_active').value = t.isActive.toString();
+    document.getElementById('editTariffModal').classList.remove('hidden');
+  };
+
+  window.closeEditTariffModal = () => { document.getElementById('editTariffModal').classList.add('hidden'); editingTariffId = null; };
+
+  window.saveTariff = () => {
+    const t = Storage.findById('trinity_tariffs', editingTariffId);
+    t.name = document.getElementById('et_name').value.trim();
+    t.speedMbps = parseInt(document.getElementById('et_speed').value);
+    t.trafficLimitGB = document.getElementById('et_traffic').value ? parseInt(document.getElementById('et_traffic').value) : null;
+    t.pricePerMonth = parseFloat(document.getElementById('et_price').value);
+    t.isActive = document.getElementById('et_active').value === 'true';
+    Storage.save('trinity_tariffs', t);
+    closeEditTariffModal();
+    renderAdminTariffs();
+  };
+
+  window.deleteTariff = (id) => {
+    if (!confirm('Удалить тариф?')) return;
+    const tariffs = Storage.getAll('trinity_tariffs').filter(t => t.id !== id);
+    Storage.set('trinity_tariffs', tariffs);
+    renderAdminTariffs();
+  };
+
   (function() {
   const pc = document.getElementById('pageContent');
 
@@ -190,54 +237,6 @@
       </div>
     `;
   }
-
-  let editingTariffId = null;
-
-  window.showNewTariffForm = () => { document.getElementById('newTariffForm').style.display = 'block'; };
-
-  window.createTariff = () => {
-    const name = document.getElementById('nt_name').value.trim();
-    const speed = parseInt(document.getElementById('nt_speed').value);
-    const traffic = document.getElementById('nt_traffic').value ? parseInt(document.getElementById('nt_traffic').value) : null;
-    const price = parseFloat(document.getElementById('nt_price').value);
-    if (!name || !speed || !price) { alert('Заполните обязательные поля'); return; }
-
-    const tariff = { id: 't_' + Date.now(), name, speedMbps: speed, trafficLimitGB: traffic, pricePerMonth: price, isActive: true };
-    Storage.save('trinity_tariffs', tariff);
-    renderAdminTariffs();
-  };
-
-  window.editTariff = (id) => {
-    editingTariffId = id;
-    const t = Storage.findById('trinity_tariffs', id);
-    document.getElementById('et_name').value = t.name;
-    document.getElementById('et_speed').value = t.speedMbps;
-    document.getElementById('et_traffic').value = t.trafficLimitGB || '';
-    document.getElementById('et_price').value = t.pricePerMonth;
-    document.getElementById('et_active').value = t.isActive.toString();
-    document.getElementById('editTariffModal').classList.remove('hidden');
-  };
-
-  window.closeEditTariffModal = () => { document.getElementById('editTariffModal').classList.add('hidden'); editingTariffId = null; };
-
-  window.saveTariff = () => {
-    const t = Storage.findById('trinity_tariffs', editingTariffId);
-    t.name = document.getElementById('et_name').value.trim();
-    t.speedMbps = parseInt(document.getElementById('et_speed').value);
-    t.trafficLimitGB = document.getElementById('et_traffic').value ? parseInt(document.getElementById('et_traffic').value) : null;
-    t.pricePerMonth = parseFloat(document.getElementById('et_price').value);
-    t.isActive = document.getElementById('et_active').value === 'true';
-    Storage.save('trinity_tariffs', t);
-    closeEditTariffModal();
-    renderAdminTariffs();
-  };
-
-  window.deleteTariff = (id) => {
-    if (!confirm('Удалить тариф?')) return;
-    const tariffs = Storage.getAll('trinity_tariffs').filter(t => t.id !== id);
-    Storage.set('trinity_tariffs', tariffs);
-    renderAdminTariffs();
-  };
   })();
 </script>
 </body>
